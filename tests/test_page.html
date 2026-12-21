@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>facevend 하드웨어 테스트</title>
+  <style>
+    body { font-family: sans-serif; padding: 40px; background: #1a1a1a; color: #eee; }
+    h1 { font-size: 24px; }
+    button { font-size: 20px; padding: 20px 40px; margin: 10px;
+             border: none; border-radius: 8px; background: #3a7; color: #fff;
+             cursor: pointer; }
+    button:disabled { background: #555; }
+    #log { margin-top: 30px; padding: 20px; background: #000;
+           border-radius: 8px; white-space: pre-wrap; min-height: 150px; }
+  </style>
+</head>
+<body>
+  <h1>facevend 하드웨어 테스트</h1>
+  <p>버튼을 누르면 브라우저가 하드웨어 서버에 요청을 보냅니다.</p>
+
+  <button onclick="dispense(1)">1번 배출</button>
+  <button onclick="dispense(2)">2번 배출</button>
+  <button onclick="dispense(3)">3번 배출</button>
+  <button onclick="dispense(4)">4번 배출</button>
+
+  <div id="log">대기 중...</div>
+
+<script>
+const HW = "http://127.0.0.1:5001";
+
+function log(msg) {
+  document.getElementById("log").textContent += "\n" + msg;
+}
+
+async function dispense(slot) {
+  log(`→ ${slot}번 배출 요청 전송`);
+
+  // 중복 클릭 방지 — 모든 버튼 잠금
+  const btns = document.querySelectorAll("button");
+  btns.forEach(b => b.disabled = true);
+
+  try {
+    const res = await fetch(`${HW}/dispense`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ slot: slot })
+    });
+    const data = await res.json();
+
+    if (res.status === 200 && data.ok) {
+      log(`  ✓ ${slot}번 배출 완료`);
+    } else if (res.status === 409) {
+      log(`  ⏳ 배출 중입니다 (재시도 안 함)`);
+    } else {
+      log(`  ✗ 실패: ${data.error}`);
+    }
+  } catch (e) {
+    log(`  ✗ 연결 실패: ${e.message}`);
+    log(`     서버가 꺼져 있거나 CORS 차단입니다`);
+  } finally {
+    btns.forEach(b => b.disabled = false);
+  }
+}
+
+// 페이지 열리면 서버 상태 확인
+window.addEventListener("load", async () => {
+  try {
+    const d = await (await fetch(`${HW}/status`)).json();
+    log(`하드웨어 서버 연결됨 — ${d.dispenser}, 슬롯 ${d.slots}`);
+  } catch (e) {
+    log(`하드웨어 서버에 연결할 수 없습니다: ${e.message}`);
+  }
+});
+</script>
+</body>
+</html>

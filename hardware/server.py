@@ -1,0 +1,243 @@
+"""facevend 하드웨어 서비스.
+
+키오스크(브라우저)가 HTTP로 상품 배출을 요청한다.
+
+보안·보호 장치
+  1. 토큰 인증        — FACEVEND_TOKEN 환경변수
+  2. Origin 허용 목록 — 서버에서 직접 검증 (CORS 무시하는 클라이언트 대비)
+  3. 요청 속도 제한   — IP당 일정 시간 내 횟수 제한
+  4. 배출 쿨다운      — 모터 과열·기어 손상 방지
+  5. 동시 배출 차단   — 겹치면 상품이 쏟아짐
+
+실행: python3 hardware/server.py   (또는 ./run.sh)
+"""
+import hmac
+import os
+import sys
+import threading
+import time
+from collections import defaultdict, deque
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from flask import Flask, jsonify, request
+from flask_cors import CORS
+
+from hardware.dispenser import create_dispenser, load_config
+from hardware.io_panel import create_io_panel
+
+cfg = load_config()
+srv = cfg.get("server", {}) or {}
+
+HOST = srv.get("host", "127.0.0.1")
+PORT = int(srv.get("port", 5001))
+ORIGINS = srv.get("allowed_origins") or []
+ALLOWED = set(ORIGINS)
+
+# 배출 사이 최소 간격 (모터 보호)
+COOLDOWN = float(srv.get("dispense_cooldown", 1.5))
+
+# 요청 속도 제한
+_rl = srv.get("rate_limit") or {}
+RL_WINDOW = float(_rl.get("window", 10))
+RL_MAX = int(_rl.get("max_requests", 30))
+RL_BLOCK = float(_rl.get("block_seconds", 10))
+
+# 토큰은 환경변수로 받는다 (설정 파일에 적으면 깃에 올라가므로)
+TOKEN = os.environ.get("FACEVEND_TOKEN", "")
+
+app = Flask(__name__)
+app.json.ensure_ascii = False          # 한글을 그대로 출력
+
+CORS(
+    app,
+    resources={r"/*": {"origins": ORIGINS}},
+    allow_headers=["Content-Type", "X-Dispense-Token"],
+    methods=["GET", "POST", "OPTIONS"],
+)
+
+dispenser = create_dispenser()
+io = create_io_panel()
+
+# 배출은 한 번에 하나씩만
+_lock = threading.Lock()
+_last_dispense = 0.0
+
+# 속도 제한 상태
+_hits = defaultdict(deque)             # IP -> 요청 시각 목록
+_blocked = {}                          # IP -> 차단 해제 시각
+_rl_lock = threading.Lock()
+
+
+def _too_many(seconds):
+    """429 응답을 만든다."""
+    sec = max(1, int(seconds) + 1)
+    resp = jsonify(ok=False, error=f"요청이 너무 많습니다. {sec}초 후 다시 시도하세요")
+    resp.status_code = 429
+    resp.headers["Retry-After"] = str(sec)
+    return resp
+
+
+@app.before_request
+def _rate_limit():
+    """IP별 요청 속도를 제한한다."""
+    if request.method == "OPTIONS":
+        return None                    # 사전 확인 요청은 세지 않음
+
+    ip = request.remote_addr or "unknown"
+    now = time.monotonic()
+
+    with _rl_lock:
+        # 차단 중인가
+        until = _blocked.get(ip, 0.0)
+        if now < until:
+            return _too_many(until - now)
+        if until:
+            del _blocked[ip]
+
+        # 오래된 기록 정리
+        q = _hits[ip]
+        while q and now - q[0] > RL_WINDOW:
+            q.popleft()
+        q.append(now)
+
+        # 한도 초과 → 차단
+        if len(q) > RL_MAX:
+            _blocked[ip] = now + RL_BLOCK
+            q.clear()
+            print(f"[차단] {ip} — {RL_WINDOW:.0f}초 동안 {RL_MAX}회 초과 "
+                  f"→ {RL_BLOCK:.0f}초 차단")
+            return _too_many(RL_BLOCK)
+
+        # 메모리 정리 (오래 쓴 IP 기록 제거)
+        if len(_hits) > 200:
+            for k in [k for k, v in _hits.items() if not v or now - v[-1] > 300]:
+                del _hits[k]
+
+    return None
+
+
+@app.before_request
+def _block_bad_origin():
+    """허용되지 않은 출처는 서버가 직접 거절한다.
+
+    CORS는 브라우저만 지키는 규칙이라 서버에서도 확인해야 안전하다.
+    Origin 헤더가 없으면(curl, 내부 스크립트) 통과시킨다.
+    """
+    origin = request.headers.get("Origin")
+    if origin and origin not in ALLOWED:
+        return jsonify(ok=False, error="허용되지 않은 출처입니다"), 403
+    return None
+
+
+def _token_ok():
+    """토큰을 설정했다면 검사한다. 비워뒀으면 통과."""
+    if not TOKEN:
+        return True
+    sent = request.headers.get("X-Dispense-Token", "")
+    return hmac.compare_digest(sent, TOKEN)
+
+
+@app.get("/status")
+def status():
+    """서버가 살아 있는지, 어떤 백엔드인지 확인."""
+    return jsonify(
+        ok=True,
+        dispenser=dispenser.__class__.__name__,
+        panel=io.__class__.__name__,
+        slots=sorted(dispenser.slots),
+        auth=bool(TOKEN),
+        cooldown=COOLDOWN,
+        rate_limit={"window": RL_WINDOW, "max": RL_MAX, "block": RL_BLOCK},
+    )
+
+
+@app.post("/dispense")
+def dispense():
+    """상품 배출.  요청: {"slot": 2}  또는  ?slot=2"""
+    global _last_dispense
+
+    if not _token_ok():
+        return jsonify(ok=False, error="인증 실패"), 401
+
+    # JSON 본문 / 폼 / 쿼리스트링 중 어느 것으로 와도 받는다
+    data = request.get_json(silent=True, force=True)
+    raw = data.get("slot") if isinstance(data, dict) else None
+    if raw is None:
+        raw = request.form.get("slot") or request.args.get("slot")
+
+    try:
+        slot = int(raw)
+    except (TypeError, ValueError):
+        return jsonify(
+            ok=False,
+            error='slot(정수)이 필요합니다. {"slot": 1} 또는 ?slot=1',
+        ), 400
+
+    if slot not in dispenser.slots:
+        return jsonify(ok=False, error=f"{slot}번 슬롯이 없습니다"), 404
+
+    # 이미 배출 중이면 거절
+    if not _lock.acquire(blocking=False):
+        return jsonify(ok=False, error="배출 중입니다"), 409
+
+    try:
+        # 배출 쿨다운 — 모터 보호
+        gap = time.monotonic() - _last_dispense
+        if gap < COOLDOWN:
+            wait = round(COOLDOWN - gap, 1)
+            resp = jsonify(ok=False, error=f"{wait}초 후에 가능합니다")
+            resp.status_code = 429
+            resp.headers["Retry-After"] = "2"
+            return resp
+
+        io.set_led(True)
+        ok = dispenser.dispense(slot)
+        io.beep_ok() if ok else io.beep_error()
+        return jsonify(ok=ok, slot=slot), (200 if ok else 500)
+
+    except Exception as e:
+        io.beep_error()
+        return jsonify(ok=False, slot=slot, error=str(e)), 500
+
+    finally:
+        io.set_led(False)
+        _last_dispense = time.monotonic()
+        _lock.release()
+
+
+@app.post("/beep")
+def beep():
+    """소리만 내기.  요청: {"kind": "ok"} 또는 {"kind": "error"}"""
+    data = request.get_json(silent=True, force=True)
+    kind = data.get("kind", "ok") if isinstance(data, dict) else "ok"
+    io.beep_error() if kind == "error" else io.beep_ok()
+    return jsonify(ok=True, kind=kind)
+
+
+@app.post("/stop")
+def stop():
+    """비상 정지 — 모든 모터 즉시 정지."""
+    dispenser.reset_all()
+    return jsonify(ok=True)
+
+
+if __name__ == "__main__":
+    print("=" * 52)
+    print(" facevend 하드웨어 서버")
+    print("=" * 52)
+    print(f"  배출     : {dispenser.__class__.__name__}")
+    print(f"  패널     : {io.__class__.__name__}")
+    print(f"  슬롯     : {sorted(dispenser.slots)}")
+    print(f"  인증     : {'켜짐' if TOKEN else '꺼짐 (FACEVEND_TOKEN 미설정)'}")
+    print(f"  쿨다운   : 배출 간 {COOLDOWN}초")
+    print(f"  속도제한 : {RL_WINDOW:.0f}초에 {RL_MAX}회 초과 시 {RL_BLOCK:.0f}초 차단")
+    print(f"  허용     : {ORIGINS or '없음 — 웹페이지에서 호출 불가!'}")
+    print(f"\n  http://{HOST}:{PORT}   (Ctrl+C 종료)\n")
+    try:
+        app.run(host=HOST, port=PORT, threaded=True)
+    finally:
+        io.close()
+        dispenser.close()
+        print("정리 완료")

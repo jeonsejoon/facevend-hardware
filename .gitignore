@@ -1,0 +1,27 @@
+# 파이썬 가상환경 (용량 크고 컴퓨터마다 다름 — 절대 올리지 말 것)
+.venv/
+venv/
+env/
+
+# 파이썬 캐시
+__pycache__/
+*.py[cod]
+
+# 백업 파일
+*.bak
+*.orig
+*~
+
+# 에디터
+.vscode/
+.idea/
+*.swp
+
+# 로그·임시
+*.log
+*.tmp
+
+# 비밀값 — 절대 올리지 말 것
+.env
+secrets.*
+run.sh
