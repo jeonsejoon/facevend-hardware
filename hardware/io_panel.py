@@ -1,7 +1,8 @@
 """facevend 입력/표시 패널 (버튼, 부저, 상태 LED).
 
 사용법:
-    from hardware.io_panel import create_io_panel
+    from hardware.io_panel import os
+import create_io_panel
 
     io = create_io_panel()
     slot = io.wait_for_button(timeout=10)   # 버튼 기다리기
@@ -11,6 +12,7 @@
     io.lock() / io.unlock()
     io.close()
 """
+import os
 from pathlib import Path
 from queue import Queue, Empty
 from time import sleep
@@ -163,7 +165,7 @@ def create_io_panel(config_path=CONFIG_PATH):
     """
     cfg = load_config(config_path)
     io = cfg.get("io", {}) or {}
-    name = io.get("backend") or ("mock" if cfg.get("backend") == "mock" else "gpio")
+    name = os.environ.get("FACEVEND_IO") or io.get("backend") or ("mock" if cfg.get("backend") == "mock" else "gpio")
 
     if name == "mock":
         return MockIoPanel(cfg)

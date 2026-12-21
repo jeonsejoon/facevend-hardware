@@ -60,6 +60,30 @@ CORS(
 dispenser = create_dispenser()
 io = create_io_panel()
 
+_IS_PCA = "Pca" in dispenser.__class__.__name__
+_IS_MOCK = dispenser.__class__.__name__.startswith("Mock")
+
+
+def _slot_detail():
+    """슬롯별 배정 정보. 어느 슬롯이 실제로 쓸 수 있는지 알려준다."""
+    out = {}
+    for n in sorted(dispenser.slots):
+        conf = dispenser.slots[n] or {}
+        pin = conf.get("pin")
+        channel = conf.get("channel")
+        if _IS_MOCK:
+            ready = True
+        elif _IS_PCA:
+            ready = channel is not None
+        else:
+            ready = pin is not None
+        out[str(n)] = {"pin": pin, "channel": channel, "ready": ready}
+    return out
+
+
+def _ready_list():
+    return [int(k) for k, v in _slot_detail().items() if v["ready"]]
+
 # 배출은 한 번에 하나씩만
 _lock = threading.Lock()
 _last_dispense = 0.0
@@ -177,6 +201,9 @@ def dispense():
 
     if slot not in dispenser.slots:
         return jsonify(ok=False, error=f"{slot}번 슬롯이 없습니다"), 404
+    if not _slot_detail()[str(slot)]["ready"]:
+        return jsonify(ok=False, slot=slot,
+                       error=f"{slot}번 슬롯에 모터가 연결되지 않았습니다"), 503
 
     # 이미 배출 중이면 거절
     if not _lock.acquire(blocking=False):
@@ -207,6 +234,13 @@ def dispense():
         _lock.release()
 
 
+@app.get("/slots")
+def slots():
+    """슬롯 상세. 키오스크가 버튼을 만들 때 쓴다."""
+    return jsonify(ok=True, backend=dispenser.__class__.__name__,
+                   slots=_slot_detail(), ready=_ready_list())
+
+
 @app.post("/beep")
 def beep():
     """소리만 내기.  요청: {"kind": "ok"} 또는 {"kind": "error"}"""
@@ -229,7 +263,11 @@ if __name__ == "__main__":
     print("=" * 52)
     print(f"  배출     : {dispenser.__class__.__name__}")
     print(f"  패널     : {io.__class__.__name__}")
-    print(f"  슬롯     : {sorted(dispenser.slots)}")
+    print("  슬롯     :")
+    for _n, _d in _slot_detail().items():
+        _where = (f"PCA ch{_d['channel']}" if _IS_PCA
+                  else (f"GPIO{_d['pin']}" if _d["pin"] is not None else "미배정"))
+        print(f"             {_n}번 → {_where} {'✓' if _d['ready'] else '✗ 모터 없음'}")
     print(f"  인증     : {'켜짐' if TOKEN else '꺼짐 (FACEVEND_TOKEN 미설정)'}")
     print(f"  쿨다운   : 배출 간 {COOLDOWN}초")
     print(f"  속도제한 : {RL_WINDOW:.0f}초에 {RL_MAX}회 초과 시 {RL_BLOCK:.0f}초 차단")

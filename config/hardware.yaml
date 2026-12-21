@@ -2,10 +2,12 @@
 backend: servo
 
 slots:
-  1: {pin: 18,   channel: 0, rest: 5, push: 175, hold: 0.6, direction: 1, run_time: 1.2}
-  2: {pin: null, channel: 1, rest: 5, push: 175, hold: 0.6, direction: 1, run_time: 1.2}
-  3: {pin: null, channel: 2, rest: 5, push: 175, hold: 0.6, direction: 1, run_time: 1.2}
-  4: {pin: null, channel: 3, rest: 5, push: 175, hold: 0.6, direction: 1, run_time: 1.2}
+  # pin = GPIO 직접 연결 | channel = PCA9685 채널
+  # 2026-12-21 왼쪽 줄로 이전 (오른쪽 5V0 소손)
+  1: {pin: 17, channel: 0, rest: 5, push: 175, hold: 0.6, direction: 1, run_time: 1.2}
+  2: {pin: 27, channel: 1, rest: 5, push: 175, hold: 0.6, direction: 1, run_time: 1.2}
+  3: {pin: 22, channel: 2, rest: 5, push: 175, hold: 0.6, direction: 1, run_time: 1.2}
+  4: {pin: 4,  channel: 3, rest: 5, push: 175, hold: 0.6, direction: 1, run_time: 1.2}
 
 servo:
   min_pulse: 600

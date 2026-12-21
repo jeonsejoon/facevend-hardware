@@ -1,7 +1,8 @@
 """facevend 상품 배출 모듈.
 
 사용법:
-    from hardware.dispenser import create_dispenser
+    from hardware.dispenser import os
+import create_dispenser
     d = create_dispenser()
     d.dispense(1)      # 1번 상품 배출
     d.close()
@@ -12,6 +13,7 @@
     pca9685 : PCA9685 + 서보 (최종 형태)
     mock    : 하드웨어 없이 (소프트웨어 팀용)
 """
+import os
 from pathlib import Path
 from time import sleep
 import yaml
@@ -295,7 +297,7 @@ BACKENDS = {
 def create_dispenser(config_path=CONFIG_PATH):
     """설정에 맞는 배출 장치를 만든다. 실패하면 mock으로 자동 전환."""
     cfg = load_config(config_path)
-    name = cfg.get("backend", "mock")
+    name = os.environ.get("FACEVEND_BACKEND") or cfg.get("backend", "mock")
     cls = BACKENDS.get(name, MockDispenser)
     try:
         return cls(cfg)
