@@ -1,0 +1,6 @@
+# 노트북 개발용 (mock 백엔드)
+# 라즈베리파이 전용 패키지(gpiozero, lgpio 등) 제외
+Flask
+flask-cors
+PyYAML
+requests
