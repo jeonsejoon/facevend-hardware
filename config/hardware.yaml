@@ -1,5 +1,5 @@
 # ===== 배출 장치 =====
-backend: servo
+backend: mock          # 파이에서는 run.sh 의 FACEVEND_BACKEND 가 우선
 
 slots:
   # pin = GPIO 직접 연결 | channel = PCA9685 채널
