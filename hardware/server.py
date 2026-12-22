@@ -11,6 +11,8 @@
 
 실행: python3 hardware/server.py   (또는 ./run.sh)
 """
+import csv
+import datetime
 import hmac
 import os
 import sys
@@ -160,7 +162,13 @@ def _token_ok():
     if not TOKEN:
         return True
     sent = request.headers.get("X-Dispense-Token", "")
-    return hmac.compare_digest(sent, TOKEN)
+    # HTTP 헤더는 ASCII만 허용되므로, 비ASCII가 와도 예외 없이 거절되도록
+    # 문자열이 아닌 바이트로 비교한다.
+    try:
+        return hmac.compare_digest(sent.encode("utf-8", "replace"),
+                                   TOKEN.encode("utf-8"))
+    except Exception:
+        return False
 
 
 @app.get("/status")
@@ -255,6 +263,79 @@ def stop():
     """비상 정지 — 모든 모터 즉시 정지."""
     dispenser.reset_all()
     return jsonify(ok=True)
+
+
+
+# ── 배출 로그 ────────────────────────────────────────────────
+LOG_DIR = Path(__file__).resolve().parent.parent / "logs"
+LOG_FILE = LOG_DIR / "dispense.csv"
+_log_lock = threading.Lock()
+_LOG_HEADER = ["시각", "슬롯", "결과", "상태코드", "요청IP", "백엔드"]
+
+
+def _log_dispense(slot, status, backend):
+    """배출 요청을 CSV 한 줄로 남긴다. 실패해도 서비스는 계속된다."""
+    try:
+        with _log_lock:
+            LOG_DIR.mkdir(exist_ok=True)
+            new = not LOG_FILE.exists()
+            with LOG_FILE.open("a", newline="", encoding="utf-8-sig") as f:
+                w = csv.writer(f)
+                if new:
+                    w.writerow(_LOG_HEADER)
+                w.writerow([
+                    datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    slot if slot is not None else "",
+                    "성공" if status == 200 else "실패",
+                    status,
+                    request.remote_addr or "",
+                    backend,
+                ])
+    except Exception as e:
+        print(f"[로그 실패] {e}")
+
+
+@app.after_request
+def _record_dispense(resp):
+    if request.method == "POST" and request.path == "/dispense":
+        raw = request.args.get("slot")
+        if raw is None:
+            body = request.get_json(silent=True)
+            if isinstance(body, dict):
+                raw = body.get("slot")
+        if raw is None:
+            raw = request.form.get("slot")
+        _log_dispense(raw, resp.status_code, dispenser.__class__.__name__)
+    return resp
+
+
+@app.get("/stats")
+def stats():
+    """배출 통계. 발표·보고서용 집계."""
+    if not LOG_FILE.exists():
+        return jsonify(ok=True, total=0, success=0, fail=0,
+                       by_slot={}, by_status={}, recent=[])
+
+    rows = []
+    try:
+        with _log_lock, LOG_FILE.open(encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.DictReader(f))
+    except Exception as e:
+        return jsonify(ok=False, error=f"로그를 읽을 수 없습니다: {e}"), 500
+
+    by_slot, by_status = {}, {}
+    success = 0
+    for r in rows:
+        slot = r.get("슬롯") or "?"
+        code = r.get("상태코드") or "?"
+        by_slot[slot] = by_slot.get(slot, 0) + 1
+        by_status[code] = by_status.get(code, 0) + 1
+        if code == "200":
+            success += 1
+
+    return jsonify(ok=True, total=len(rows), success=success,
+                   fail=len(rows) - success, by_slot=by_slot,
+                   by_status=by_status, recent=rows[-10:])
 
 
 if __name__ == "__main__":

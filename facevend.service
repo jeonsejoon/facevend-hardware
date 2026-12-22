@@ -1,0 +1,28 @@
+[Unit]
+Description=facevend 하드웨어 서버
+Documentation=https://github.com/jeonsejoon/facevend-hardware
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=user10
+Group=user10
+WorkingDirectory=/home/user10/facevend
+
+# 비밀값(토큰)은 .env 에서 읽는다. 저장소에는 올라가지 않는다.
+EnvironmentFile=/home/user10/facevend/.env
+
+ExecStart=/home/user10/facevend/.venv/bin/python3 /home/user10/facevend/hardware/server.py
+
+# 서버가 죽으면 5초 뒤 자동 재시작
+Restart=on-failure
+RestartSec=5
+
+# 로그는 journalctl 로 확인
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=facevend
+
+[Install]
+WantedBy=multi-user.target
