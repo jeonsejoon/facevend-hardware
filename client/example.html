@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>facevend 연동 예제</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 2rem;
+    background: #11131a; color: #e6e8ef;
+    font-family: "Pretendard", "Noto Sans KR", system-ui, sans-serif;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 1.3rem; margin: 0 0 .3rem; }
+  .sub { color: #8b90a0; font-size: .85rem; margin-bottom: 1.5rem; }
+
+  .bar {
+    display: flex; align-items: center; gap: .6rem;
+    padding: .7rem 1rem; border-radius: 10px;
+    background: #1a1d28; border: 1px solid #272b39;
+    font-size: .85rem; margin-bottom: 1.5rem;
+  }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #6b7280; flex: none; }
+  .dot.on  { background: #34d399; box-shadow: 0 0 8px #34d39988; }
+  .dot.off { background: #f87171; }
+
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: .9rem; }
+  button.item {
+    display: flex; flex-direction: column; align-items: flex-start; gap: .3rem;
+    padding: 1.2rem; border-radius: 12px; cursor: pointer;
+    background: #1e2230; border: 1px solid #2d3242; color: #e6e8ef;
+    font: inherit; text-align: left; transition: .12s;
+  }
+  button.item:hover:not(:disabled) { background: #262b3b; border-color: #3b82f6; }
+  button.item:disabled { opacity: .35; cursor: not-allowed; }
+  .name { font-size: 1.05rem; font-weight: 600; }
+  .price { color: #9aa0b4; font-size: .85rem; }
+  .slot { color: #6b7280; font-size: .72rem; }
+
+  .msg {
+    margin-top: 1.3rem; padding: .9rem 1rem; border-radius: 10px;
+    background: #1a1d28; border: 1px solid #272b39;
+    min-height: 3rem; font-size: .9rem;
+  }
+  .msg.ok   { border-color: #34d39966; background: #0f2a22; }
+  .msg.warn { border-color: #fbbf2466; background: #2a2412; }
+  .msg.err  { border-color: #f8717166; background: #2a1414; }
+
+  pre.log {
+    margin-top: 1.3rem; padding: .9rem 1rem; border-radius: 10px;
+    background: #0d0f16; border: 1px solid #272b39;
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+    font-size: .75rem; line-height: 1.7; color: #9aa0b4;
+    max-height: 220px; overflow: auto; white-space: pre-wrap;
+  }
+  .hint { margin-top: 1.5rem; color: #6b7280; font-size: .78rem; line-height: 1.8; }
+  code { background: #1e2230; padding: .1rem .35rem; border-radius: 4px; color: #c3c8d8; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>facevend 연동 예제</h1>
+  <div class="sub">이 페이지는 키오스크 화면이 하드웨어를 어떻게 호출하면 되는지 보여줍니다.</div>
+
+  <div class="bar">
+    <span class="dot" id="dot"></span>
+    <span id="state">연결 중…</span>
+  </div>
+
+  <div class="grid" id="grid"></div>
+
+  <div class="msg" id="msg">상품을 선택해 주세요.</div>
+
+  <pre class="log" id="log"></pre>
+
+  <div class="hint">
+    실제 서비스에서는 <b>결제를 먼저 처리한 뒤</b> <code>facevend.dispense(slot)</code> 를 부르세요.<br>
+    하드웨어 서버는 결제 여부를 전혀 모르며, 요청이 오면 무조건 모터를 돌립니다.<br>
+    토큰이 필요하면 <code>facevend.config.token</code> 에 넣으세요. mock 서버는 토큰 없이 동작합니다.
+  </div>
+
+</div>
+
+<script type="module">
+import { facevend } from "./facevend.js";
+
+// ── 상품 정의 — 팀에서 확정한 내용으로 바꾸세요 ──────────────
+const PRODUCTS = [
+  { slot: 1, name: "콜라",   price: 1000 },
+  { slot: 2, name: "사이다", price: 1000 },
+  { slot: 3, name: "커피",   price: 1200 },
+  { slot: 4, name: "물",     price: 800  },
+];
+
+// 토큰이 있으면 여기에. (mock 서버는 비워두세요)
+facevend.config.token = "facevend-gsm-2026-k7x3q9";
+
+const $grid  = document.getElementById("grid");
+const $msg   = document.getElementById("msg");
+const $log   = document.getElementById("log");
+const $dot   = document.getElementById("dot");
+const $state = document.getElementById("state");
+
+function log(line) {
+  const t = new Date().toLocaleTimeString("ko-KR");
+  $log.textContent += `[${t}] ${line}\n`;
+  $log.scrollTop = $log.scrollHeight;
+}
+
+function say(text, kind = "") {
+  $msg.textContent = text;
+  $msg.className = "msg " + kind;
+}
+
+// ── 1. 연결 ──────────────────────────────────────────────────
+const conn = await facevend.connect();
+
+if (conn.ok) {
+  $dot.className = "dot on";
+  $state.textContent = `연결됨 — ${conn.host} (${conn.backend})`;
+  log(`연결 성공: ${conn.host}`);
+  log(`사용 가능한 슬롯: [${conn.ready.join(", ")}]`);
+} else {
+  $dot.className = "dot off";
+  $state.textContent = conn.message;
+  log(`연결 실패: ${conn.message}`);
+  say("자판기에 연결할 수 없습니다.", "err");
+}
+
+// ── 2. 버튼 만들기 ───────────────────────────────────────────
+for (const p of PRODUCTS) {
+  const btn = document.createElement("button");
+  btn.className = "item";
+  const usable = facevend.isReady(p.slot);
+
+  btn.innerHTML =
+    `<span class="name">${p.name}</span>` +
+    `<span class="price">${p.price.toLocaleString()}원</span>` +
+    `<span class="slot">${p.slot}번 슬롯${usable ? "" : " · 준비 안 됨"}</span>`;
+
+  // 모터가 연결되지 않은 슬롯은 자동으로 비활성화됩니다.
+  btn.disabled = !usable;
+  btn.onclick = () => buy(p, btn);
+  $grid.appendChild(btn);
+}
+
+// ── 3. 구매 흐름 ─────────────────────────────────────────────
+async function buy(product, btn) {
+  const all = [...document.querySelectorAll("button.item")];
+  all.forEach(b => b.disabled = true);          // 중복 클릭 차단
+  say(`${product.name} 배출 중…`);
+  log(`요청: ${product.slot}번 (${product.name})`);
+
+  // 실제 서비스에서는 여기서 결제를 먼저 처리합니다.
+  //   const pay = await payWithCloud(product);
+  //   if (!pay.ok) { say("결제 실패", "err"); ... return; }
+
+  const r = await facevend.dispense(product.slot);
+  log(`응답: ${r.status ?? "-"} ${r.message}`);
+
+  if (r.ok) {
+    say(`${product.name}이(가) 나왔습니다. 감사합니다!`, "ok");
+    facevend.beep("ok");
+  } else if (r.retryable) {
+    // 실패가 아닙니다. 결제를 취소하지 마세요.
+    say(r.message, "warn");
+  } else {
+    say(r.message, "err");
+    facevend.beep("error");
+    if (r.refund) log("→ 환불 처리가 필요합니다");
+  }
+
+  // 쿨다운이 걸렸으면 그만큼 기다렸다 버튼을 되살립니다.
+  const wait = (r.retryAfter || 0) * 1000;
+  setTimeout(() => {
+    all.forEach(b => {
+      const slot = PRODUCTS[all.indexOf(b)].slot;
+      b.disabled = !facevend.isReady(slot);
+    });
+  }, Math.max(wait, 300));
+}
+</script>
+</body>
+</html>

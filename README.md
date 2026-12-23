@@ -6,6 +6,25 @@
 **담당**: 2410 전세준
 **연동 방법만 필요하다면** → [API.md](API.md)
 
+> ### 🧑‍💻 소프트웨어 팀이라면 여기만 보시면 됩니다
+>
+> 1. **[client/facevend.js](client/facevend.js)** 를 프로젝트에 복사하세요. 그게 전부입니다.
+> 2. **[client/example.html](client/example.html)** 에 동작하는 예제가 있습니다.
+> 3. 자세한 응답 규격은 **[API.md](API.md)** 에 있습니다.
+>
+> ```js
+> import { facevend } from "./facevend.js";
+>
+> await facevend.connect();               // 자판기 자동 탐색
+> const r = await facevend.dispense(2);   // 2번 상품 배출
+> if (r.ok)             표시("상품이 나왔습니다");
+> else if (r.retryable) 표시(r.message);   // 결제 취소하지 말 것
+> else                  표시(r.message);   // r.refund 면 환불
+> ```
+>
+> 주소 탐색, `409`/`429` 재시도 규칙, 중복 클릭 차단이 모두 들어 있습니다.
+> **아래 내용은 하드웨어를 만지는 사람을 위한 것입니다.**
+
 ---
 
 ## 1. 구조
