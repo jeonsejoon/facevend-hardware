@@ -4,10 +4,10 @@ backend: mock          # 파이에서는 run.sh 의 FACEVEND_BACKEND 가 우선
 slots:
   # pin = GPIO 직접 연결 | channel = PCA9685 채널
   # 2026-12-21 왼쪽 줄로 이전 (오른쪽 5V0 소손)
-  1: {pin: 17, channel: 0, rest: 5, push: 175, hold: 0.6, direction: 1, run_time: 4.0}
-  2: {pin: 27, channel: 1, rest: 5, push: 175, hold: 0.6, direction: 1, run_time: 4.0}
-  3: {pin: 22, channel: 2, rest: 5, push: 175, hold: 0.6, direction: 1, run_time: 4.0}
-  4: {pin: 4,  channel: 3, rest: 5, push: 175, hold: 0.6, direction: 1, run_time: 4.0}
+  1: {pin: 17, channel: 0, rest: 5, push: 175, hold: 0.6, direction: 1, run_time: 3.2}
+  2: {pin: 27, channel: 1, rest: 5, push: 175, hold: 0.6, direction: 1, run_time: 3.2}
+  3: {pin: 22, channel: 2, rest: 5, push: 175, hold: 0.6, direction: 1, run_time: 3.2}
+  4: {pin: null,  channel: 3, rest: 5, push: 175, hold: 0.6, direction: 1, run_time: 3.2}
 
 servo:
   min_pulse: 600
@@ -19,7 +19,7 @@ servo:
 coil:
   stop_us: 1500
   speed_us: 500
-  max_run_time: 6.0
+  max_run_time: 5.0
   frequency: 50
 
 io:

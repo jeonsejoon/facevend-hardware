@@ -26,3 +26,4 @@ __pycache__/
 secrets.*
 run.sh
 logs/
+*.bak[0-9]
